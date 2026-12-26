@@ -1,4 +1,4 @@
-package com.arcode.android
+package dev.arcode.android
 
 import android.content.Intent
 import android.net.Uri
@@ -8,15 +8,30 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 
@@ -27,6 +42,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArCodeApp() {
     val context = LocalContext.current
@@ -47,6 +63,7 @@ fun ArCodeApp() {
             root = doc
             current = doc
             openedText = null
+            openedName = ""
         }
     }
 
@@ -64,12 +81,18 @@ fun ArCodeApp() {
             val text = openedText
             if (text != null) {
                 Row(Modifier.padding(8.dp)) {
-                    Button(onClick = { openedText = null; openedName = "" }) { Text("رجوع") }
+                    Button(onClick = {
+                        openedText = null
+                        openedName = ""
+                    }) { Text("رجوع") }
                 }
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(8.dp)
                 ) {
-                    Text(text, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    Text(text, fontFamily = FontFamily.Monospace)
                 }
             } else {
                 val folder = current
@@ -81,11 +104,11 @@ fun ArCodeApp() {
                             Button(onClick = { current = folder.parentFile }) { Text("للأعلى") }
                         }
                     }
-                    val items = folder.listFiles().sortedWith(
+                    val entries = folder.listFiles().sortedWith(
                         compareBy({ !it.isDirectory }, { it.name ?: "" })
                     )
                     LazyColumn {
-                        items(items) { item ->
+                        items(entries) { item ->
                             Text(
                                 text = (if (item.isDirectory) "📁 " else "📄 ") + (item.name ?: ""),
                                 modifier = Modifier
@@ -96,7 +119,8 @@ fun ArCodeApp() {
                                         } else if (item.length() < 1_000_000) {
                                             openedText = context.contentResolver
                                                 .openInputStream(item.uri)
-                                                ?.bufferedReader()?.use { it.readText() }
+                                                ?.bufferedReader()
+                                                ?.use { it.readText() }
                                                 ?: ""
                                             openedName = item.name ?: ""
                                         } else {
