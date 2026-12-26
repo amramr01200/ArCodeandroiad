@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class ArSession(val id: String, val title: String)
+data class ArModel(val providerId: String, val modelId: String, val label: String)
 
 class OpenCodeClient(
     baseUrl: String,
@@ -35,7 +36,7 @@ class OpenCodeClient(
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) error("Server returned HTTP $code: ${response.take(500)}")
+                if (code !in 200..299) error("Server returned HTTP $code: \${response.take(500)}")
                 response
             } finally { connection.disconnect() }
         }
@@ -54,10 +55,30 @@ class OpenCodeClient(
         return ArSession(result.optString("id"), result.optString("title", title))
     }
     suspend fun providers(): String = request("/provider")
-    suspend fun sendMessage(sessionId: String, prompt: String): String {
+    suspend fun models(): List<ArModel> {
+        val root = JSONObject(providers())
+        val all = root.optJSONArray("all") ?: root.optJSONArray("providers") ?: JSONArray()
+        val result = mutableListOf<ArModel>()
+        for (i in 0 until all.length()) {
+            val provider = all.optJSONObject(i) ?: continue
+            val providerId = provider.optString("id").ifBlank { provider.optString("name") }
+            val models = provider.optJSONObject("models") ?: continue
+            val keys = models.keys()
+            while (keys.hasNext()) {
+                val modelId = keys.next()
+                val model = models.optJSONObject(modelId) ?: JSONObject()
+                val label = model.optString("name").ifBlank { modelId }
+                result += ArModel(providerId, modelId, "$label · $providerId")
+            }
+        }
+        return result.sortedBy { it.label.lowercase() }
+    }
+    suspend fun sendMessage(sessionId: String, prompt: String, model: ArModel? = null): String {
         val payload = JSONObject()
             .put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", prompt)))
-        val result = JSONObject(request("/session/${URLEncoder.encode(sessionId, "UTF-8")}/message", "POST", payload))
+        if (model != null) payload.put("model", JSONObject()
+            .put("providerID", model.providerId).put("modelID", model.modelId))
+        val result = JSONObject(request("/session/\${URLEncoder.encode(sessionId, "UTF-8")}/message", "POST", payload))
         val parts = result.optJSONArray("parts") ?: JSONArray()
         return buildString {
             for (i in 0 until parts.length()) {
