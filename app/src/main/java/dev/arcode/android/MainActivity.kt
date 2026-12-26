@@ -45,6 +45,9 @@ private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
     var apiKey by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var sessions by remember { mutableStateOf(emptyList<ArSession>()) }
+    var models by remember { mutableStateOf(emptyList<ArModel>()) }
+    var selectedModel by remember { mutableStateOf<ArModel?>(null) }
+    var modelMenu by remember { mutableStateOf(false) }
     var activeSession by remember { mutableStateOf<ArSession?>(null) }
     var transcript by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var status by remember { mutableStateOf("Add an OpenCode-compatible server in Settings.") }
@@ -109,6 +112,17 @@ private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
                                 busy = true
                                 scope.launch {
                                     try {
+                                        models = client().models()
+                                        if (selectedModel == null) selectedModel = models.firstOrNull()
+                                        status = models.size.toString() + " models loaded."
+                                    } catch (e: Exception) { status = e.message ?: "Could not load models." }
+                                    busy = false
+                                }
+                            }) { Text("Load models") }
+                            Button(enabled = !busy && serverUrl.isNotBlank(), onClick = {
+                                busy = true
+                                scope.launch {
+                                    try {
                                         val s = client().createSession()
                                         activeSession = s
                                         sessions = listOf(s) + sessions
@@ -128,6 +142,19 @@ private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
                                     busy = false
                                 }
                             }) { Text("Refresh") }
+                        }
+                        Box {
+                            OutlinedButton(onClick = { modelMenu = true }, enabled = models.isNotEmpty()) {
+                                Text(selectedModel?.label ?: "Select model")
+                            }
+                            DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                                models.forEach { model ->
+                                    DropdownMenuItem(
+                                        text = { Text(model.label) },
+                                        onClick = { selectedModel = model; modelMenu = false }
+                                    )
+                                }
+                            }
                         }
                         Text(activeSession?.title ?: "No active session", color = Gold, modifier = Modifier.padding(vertical = 8.dp))
                         Surface(Modifier.weight(1f).fillMaxWidth(), color = Panel, shape = RoundedCornerShape(16.dp)) {
@@ -157,7 +184,7 @@ private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
                                 busy = true
                                 scope.launch {
                                     try {
-                                        val answer = client().sendMessage(activeSession!!.id, text)
+                                        val answer = client().sendMessage(activeSession!!.id, text, selectedModel)
                                         transcript = transcript + ("ArCode" to answer)
                                         status = "Reply received."
                                     } catch (e: Exception) {
