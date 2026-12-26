@@ -79,7 +79,7 @@ class OpenCodeClient(
         if (model != null) payload.put("model", JSONObject()
             .put("providerID", model.providerId).put("modelID", model.modelId))
         val encodedId = URLEncoder.encode(sessionId, Charsets.UTF_8.name())
-        val result = JSONObject(request("/session/$encodedId/message", "POST", payload))
+        val result = JSONObject(request("/session/" + encodedId + "/message", "POST", payload))
         val parts = result.optJSONArray("parts") ?: JSONArray()
         return buildString {
             for (i in 0 until parts.length()) {
