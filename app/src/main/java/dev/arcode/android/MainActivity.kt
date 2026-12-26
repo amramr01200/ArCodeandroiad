@@ -8,14 +8,17 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF101114)
 private val Panel = Color(0xFF1A1C21)
@@ -25,15 +28,31 @@ private val Muted = Color(0xFF9A9DA6)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ArCodeApp() }
+        val prefs = getSharedPreferences("arcode", MODE_PRIVATE)
+        setContent {
+            ArCodeApp(
+                initialUrl = prefs.getString("server_url", "") ?: "",
+                saveUrl = { prefs.edit().putString("server_url", it).apply() }
+            )
+        }
     }
 }
 
 @Composable
-private fun ArCodeApp() {
+private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
     var selected by remember { mutableStateOf("Chat") }
+    var serverUrl by remember { mutableStateOf(initialUrl) }
+    var apiKey by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
+    var sessions by remember { mutableStateOf(emptyList<ArSession>()) }
+    var activeSession by remember { mutableStateOf<ArSession?>(null) }
+    var transcript by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var status by remember { mutableStateOf("Add an OpenCode-compatible server in Settings.") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val sections = listOf("Chat", "Sessions", "Terminal", "Files", "Git", "Previews", "Settings")
+    fun client() = OpenCodeClient(serverUrl, apiKey)
+
     MaterialTheme(colorScheme = darkColorScheme(
         background = Ink, surface = Panel, primary = Gold,
         onBackground = Color.White, onSurface = Color.White
@@ -45,7 +64,7 @@ private fun ArCodeApp() {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("A", color = Gold, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 sections.forEach { item ->
                     NavigationRailItem(
                         selected = selected == item,
@@ -56,37 +75,122 @@ private fun ArCodeApp() {
                     )
                 }
             }
-            Column(Modifier.fillMaxSize().padding(20.dp)) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Text("ARCODE", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text(selected, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(18.dp))
+                Text(selected, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
                 when (selected) {
+                    "Settings" -> {
+                        Text("OpenCode-compatible engine", color = Gold, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(serverUrl, { serverUrl = it }, Modifier.fillMaxWidth(),
+                            label = { Text("Server URL") }, placeholder = { Text("https://your-engine.example") },
+                            singleLine = true)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(),
+                            label = { Text("API key (kept in memory)") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = {
+                            saveUrl(serverUrl)
+                            busy = true
+                            scope.launch {
+                                status = try { client().health(); "Connected to engine." }
+                                catch (e: Exception) { "Connection failed: ${e.message}" }
+                                busy = false
+                            }
+                        }, enabled = !busy && serverUrl.isNotBlank()) { Text(if (busy) "Connecting…" else "Save URL & test connection") }
+                        Text(status, color = Muted, modifier = Modifier.padding(top = 10.dp))
+                        Text("The API key is not saved to disk. Use HTTPS for remote servers; HTTP is enabled for local development.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp))
+                    }
                     "Chat" -> {
-                        Surface(Modifier.weight(1f).fillMaxWidth(), color = Panel, shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Android port workspace", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                                Text("The native workspace shell is in place. Engine connectivity, live AI sessions, and tool execution are being ported in separate milestones.", color = Muted)
-                                Text("Milestones", color = Gold, fontWeight = FontWeight.Bold)
-                                listOf("Native Android shell ✓", "OpenCode session client — pending", "Standalone engine runtime — pending", "Terminal, Git and previews — pending").forEach {
-                                    Text("•  $it", color = Color.White)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = !busy && serverUrl.isNotBlank(), onClick = {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val s = client().createSession()
+                                        activeSession = s
+                                        sessions = listOf(s) + sessions
+                                        transcript = emptyList()
+                                        status = "Session created."
+                                    } catch (e: Exception) { status = e.message ?: "Could not create session." }
+                                    busy = false
+                                }
+                            }) { Text("New session") }
+                            OutlinedButton(enabled = !busy && serverUrl.isNotBlank(), onClick = {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        sessions = client().sessions()
+                                        status = "${sessions.size} sessions loaded."
+                                    } catch (e: Exception) { status = e.message ?: "Could not load sessions." }
+                                    busy = false
+                                }
+                            }) { Text("Refresh") }
+                        }
+                        Text(activeSession?.title ?: "No active session", color = Gold, modifier = Modifier.padding(vertical = 8.dp))
+                        Surface(Modifier.weight(1f).fillMaxWidth(), color = Panel, shape = RoundedCornerShape(16.dp)) {
+                            LazyColumn(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(transcript) { line ->
+                                    Column {
+                                        Text(line.first, color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(line.second, color = Color.White)
+                                    }
+                                }
+                                if (transcript.isEmpty()) item {
+                                    Text("Connect to an OpenCode-compatible engine, create a session, then send a prompt.", color = Muted)
                                 }
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = prompt, onValueChange = { prompt = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Connect an engine to start a session…") },
-                            enabled = false,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        Text("Chat input activates when the Android engine/client is implemented.", color = Muted, fontSize = 11.sp)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(),
+                            placeholder = { Text("Message ArCode…") }, enabled = !busy,
+                            maxLines = 4)
+                        Button(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            enabled = !busy && prompt.isNotBlank() && activeSession != null,
+                            onClick = {
+                                val text = prompt.trim()
+                                prompt = ""
+                                transcript = transcript + ("You" to text)
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        val answer = client().sendMessage(activeSession!!.id, text)
+                                        transcript = transcript + ("ArCode" to answer)
+                                        status = "Reply received."
+                                    } catch (e: Exception) {
+                                        status = e.message ?: "Message failed."
+                                        transcript = transcript + ("System" to status)
+                                    }
+                                    busy = false
+                                }
+                            }
+                        ) { Text(if (busy) "Working…" else "Send") }
+                        Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 5.dp))
+                    }
+                    "Sessions" -> {
+                        Button(enabled = !busy && serverUrl.isNotBlank(), onClick = {
+                            busy = true
+                            scope.launch {
+                                try { sessions = client().sessions(); status = "Sessions loaded." }
+                                catch (e: Exception) { status = e.message ?: "Request failed." }
+                                busy = false
+                            }
+                        }) { Text("Load sessions") }
+                        LazyColumn { items(sessions) { s ->
+                            TextButton(onClick = { activeSession = s; selected = "Chat"; transcript = emptyList() }) {
+                                Text("${s.title}  ·  ${s.id.take(8)}", color = Color.White)
+                            }
+                        } }
+                        Text(status, color = Muted)
                     }
                     else -> {
                         Surface(Modifier.fillMaxWidth(), color = Panel, shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("$selected module", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                Text("This module is part of the port plan and is not wired to a backend yet.", color = Muted)
+                                Text("Not yet ported. This module will not be marked complete until its Android implementation is connected and tested.", color = Muted)
                             }
                         }
                     }
