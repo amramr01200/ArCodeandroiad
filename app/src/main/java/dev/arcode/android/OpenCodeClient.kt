@@ -89,7 +89,7 @@ class OpenCodeClient(
                     if (part.optString("type") == "text") {
                         val value = part.optString("text")
                         if (value.isNotBlank()) {
-                            if (isNotEmpty()) append("\\n")
+                            if (isNotEmpty()) append("\n")
                             append(value)
                         }
                     }
