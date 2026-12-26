@@ -207,8 +207,53 @@ private fun ArCodeApp(initialUrl: String, saveUrl: (String) -> Unit) {
                             }
                         }) { Text("Load sessions") }
                         LazyColumn { items(sessions) { s ->
-                            TextButton(onClick = { activeSession = s; selected = "Chat"; transcript = emptyList() }) {
-                                Text("${s.title}  ·  ${s.id.take(8)}", color = Color.White)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        activeSession = s
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val history = client().messages(s.id)
+                                                transcript = history.map {
+                                                    (if (it.role == "user") "You" else "ArCode") to it.text
+                                                }
+                                                selected = "Chat"
+                                                status = "Loaded ${history.size} messages."
+                                            } catch (e: Exception) {
+                                                status = e.message ?: "Could not load session history."
+                                            }
+                                            busy = false
+                                        }
+                                    }
+                                ) {
+                                    Text("${s.title}  ·  ${s.id.take(8)}", color = Color.White)
+                                }
+                                TextButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                client().deleteSession(s.id)
+                                                sessions = sessions.filterNot { it.id == s.id }
+                                                if (activeSession?.id == s.id) {
+                                                    activeSession = null
+                                                    transcript = emptyList()
+                                                }
+                                                status = "Session deleted."
+                                            } catch (e: Exception) {
+                                                status = e.message ?: "Could not delete session."
+                                            }
+                                            busy = false
+                                        }
+                                    }
+                                ) { Text("Delete", color = Gold) }
                             }
                         } }
                         Text(status, color = Muted)
