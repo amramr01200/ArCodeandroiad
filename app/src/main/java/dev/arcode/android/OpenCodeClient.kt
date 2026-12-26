@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 
 data class ArSession(val id: String, val title: String)
 data class ArModel(val providerId: String, val modelId: String, val label: String)
+data class ArChatMessage(val role: String, val text: String)
 
 class OpenCodeClient(
     baseUrl: String,
@@ -73,6 +74,37 @@ class OpenCodeClient(
         }
         return result.sortedBy { it.label.lowercase() }
     }
+    suspend fun messages(sessionId: String): List<ArChatMessage> {
+        val encodedId = URLEncoder.encode(sessionId, Charsets.UTF_8.name())
+        val json = JSONArray(request("/session/" + encodedId + "/message"))
+        val result = mutableListOf<ArChatMessage>()
+        for (i in 0 until json.length()) {
+            val item = json.optJSONObject(i) ?: continue
+            val info = item.optJSONObject("info") ?: JSONObject()
+            val role = info.optString("role", "assistant")
+            val parts = item.optJSONArray("parts") ?: JSONArray()
+            val text = buildString {
+                for (j in 0 until parts.length()) {
+                    val part = parts.optJSONObject(j) ?: continue
+                    if (part.optString("type") == "text") {
+                        val value = part.optString("text")
+                        if (value.isNotBlank()) {
+                            if (isNotEmpty()) append("\\n")
+                            append(value)
+                        }
+                    }
+                }
+            }
+            if (text.isNotBlank()) result += ArChatMessage(role, text)
+        }
+        return result
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        val encodedId = URLEncoder.encode(sessionId, Charsets.UTF_8.name())
+        request("/session/" + encodedId, "DELETE")
+    }
+
     suspend fun sendMessage(sessionId: String, prompt: String, model: ArModel? = null): String {
         val payload = JSONObject()
             .put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", prompt)))
